@@ -196,3 +196,6 @@ router.post('/logout', auth, (req, res) => {
 });
 
 module.exports = router;
+
+// The login endpoint already returns { token, user } in the response.
+// Make sure your frontend saves the token to localStorage after login.

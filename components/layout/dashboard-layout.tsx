@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Sidebar } from "./sidebar"
 import { NotificationCenter } from "@/components/notifications/notification-center"
@@ -18,13 +18,73 @@ export function DashboardLayout({ children, userRole, userName, userEmail }: Das
   const { user, isAuthenticated, isLoading } = useAuth()
   const router = useRouter()
 
+  const [dashboardData, setDashboardData] = useState<any>(null)
+  const [dashboardError, setDashboardError] = useState<string | null>(null)
+  const [loadingDashboard, setLoadingDashboard] = useState(true)
+
+  // Helper to get dashboard endpoint by role
+  const getDashboardEndpoint = (role: string) => {
+    if (role === "admin") return "/api/dashboard/admin"
+    if (role === "tender-creator") return "/api/dashboard/tender-creator"
+    if (role === "vendor") return "/api/dashboard/vendor"
+    return null
+  }
+
+  // Add this helper to get the full API URL
+  const getApiUrl = (endpoint: string) => {
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
+    return `${baseUrl}${endpoint}`
+  }
+
+  // Helper to get token from localStorage
+  const getToken = () => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("token")
+    }
+    return null
+  }
+
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
       router.push('/login')
     }
   }, [isAuthenticated, isLoading, router])
 
-  if (isLoading) {
+  useEffect(() => {
+    if (isAuthenticated && user) {
+      setLoadingDashboard(true)
+      setDashboardError(null)
+      const endpoint = getDashboardEndpoint(user.role)
+      if (!endpoint) {
+        setDashboardError("Unknown user role")
+        setLoadingDashboard(false)
+        return
+      }
+      const token = getToken()
+      fetch(getApiUrl(endpoint), {
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}))
+            throw new Error(err.message || "Failed to fetch dashboard data")
+          }
+          return res.json()
+        })
+        .then((data) => {
+          setDashboardData(data.data)
+          setLoadingDashboard(false)
+        })
+        .catch((err) => {
+          setDashboardError(err.message)
+          setLoadingDashboard(false)
+        })
+    }
+  }, [isAuthenticated, user])
+
+  if (isLoading || loadingDashboard) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-50">
         <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
@@ -34,6 +94,14 @@ export function DashboardLayout({ children, userRole, userName, userEmail }: Das
 
   if (!isAuthenticated || !user) {
     return null
+  }
+
+  if (dashboardError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-red-600 text-lg font-semibold">{dashboardError}</div>
+      </div>
+    )
   }
 
   return (
@@ -60,7 +128,10 @@ export function DashboardLayout({ children, userRole, userName, userEmail }: Das
             </div>
           </header>
           <main className="flex-1 overflow-auto p-4 sm:p-6">
-            {children}
+            {/* Pass dashboardData as prop to children if it's a function */}
+            {children && typeof children === "function"
+              ? (children({ dashboardData }))
+              : children}
           </main>
         </div>
       </div>

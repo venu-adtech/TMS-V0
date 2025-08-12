@@ -9,8 +9,8 @@ async function setupDatabase() {
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 5432,
     user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD,
-    database: 'postgres' // Connect to default postgres database
+    password: 'Adtech@123',
+    database: 'TMS' // Connect to default postgres database
   });
 
   try {
@@ -36,8 +36,8 @@ async function setupDatabase() {
     host: process.env.DB_HOST || 'localhost',
     port: process.env.DB_PORT || 5432,
     user: process.env.DB_USER || 'postgres',
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'tender_management'
+    password: 'Adtech@123',
+    database: process.env.DB_NAME || 'TMS'
   });
 
   try {

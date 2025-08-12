@@ -4,41 +4,91 @@ import { DashboardLayout } from "@/components/layout/dashboard-layout"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Users, FileText, Gavel, Trophy } from "lucide-react"
+import { useState, useEffect } from "react"
 
 export default function AdminDashboard() {
-  // Mock data - replace with actual API calls
-  const stats = {
-    totalUsers: 45,
-    totalTenders: 23,
-    activeBids: 67,
-    awardedTenders: 12,
+  const [dashboardData, setDashboardData] = useState<any>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
+        const res = await fetch(`${baseUrl}/api/dashboard/admin`, {
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {})
+          }
+        })
+        if (!res.ok) {
+          throw new Error("Failed to fetch dashboard data")
+        }
+        const data = await res.json()
+        setDashboardData(data.data)
+      } catch (err: any) {
+        setError(err.message)
+      } finally {
+        setLoading(false)
+      }
+    }
+    fetchData()
+  }, [])
+
+  if (loading) {
+    return (
+      <DashboardLayout userRole="admin" userName="Admin User" userEmail="admin@tms.com">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+        </div>
+      </DashboardLayout>
+    )
   }
 
-  const recentActivity = [
-    {
-      id: 1,
-      type: "bid",
-      message: "New bid submitted for Construction Project Alpha",
-      time: "2 hours ago",
-      user: "Vendor Corp",
-    },
-    {
-      id: 2,
-      type: "tender",
-      message: "New tender created: Office Renovation",
-      time: "4 hours ago",
-      user: "John Creator",
-    },
-    { id: 3, type: "user", message: "New vendor registered: Tech Solutions Ltd", time: "6 hours ago", user: "System" },
-    { id: 4, type: "award", message: "Tender awarded: IT Infrastructure Setup", time: "1 day ago", user: "Admin" },
-  ]
+  if (error || !dashboardData) {
+    return (
+      <DashboardLayout userRole="admin" userName="Admin User" userEmail="admin@tms.com">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <div className="text-red-600 text-lg font-semibold">{error || "No data"}</div>
+        </div>
+      </DashboardLayout>
+    )
+  }
 
-  const tendersByStatus = [
-    { status: "Draft", count: 5, color: "bg-gray-500" },
-    { status: "Published", count: 8, color: "bg-blue-500" },
-    { status: "Closed", count: 6, color: "bg-orange-500" },
-    { status: "Awarded", count: 4, color: "bg-green-500" },
-  ]
+  // Map API data to UI
+  const stats = {
+    totalUsers: dashboardData.totalUsers,
+    totalTenders: dashboardData.totalTenders,
+    activeBids: dashboardData.activeBids,
+    awardedTenders: dashboardData.awardedTenders,
+  }
+
+  // Tender status color mapping
+  const statusColor: Record<string, string> = {
+    draft: "bg-gray-500",
+    published: "bg-blue-500",
+    closed: "bg-orange-500",
+    awarded: "bg-green-500",
+  }
+
+  const tendersByStatus = (dashboardData.tenderStatusBreakdown || []).map((item: any) => ({
+    status: item.status.charAt(0).toUpperCase() + item.status.slice(1),
+    count: item.count,
+    color: statusColor[item.status] || "bg-gray-400",
+  }))
+
+  // For progress calculation, use totalTenders or fallback to 1 to avoid division by zero
+  const totalTenders = stats.totalTenders || 1
+
+  // You may want to format recentActivity for your UI if needed
+  // Here, just show date as time for demo
+  const recentActivity = (dashboardData.recentActivity || []).map((item: any, idx: number) => ({
+    id: idx + 1,
+    type: "activity",
+    message: `Tenders created: ${item.count}`,
+    time: new Date(item.date).toLocaleDateString(),
+    user: "System",
+  }))
 
   return (
     <DashboardLayout userRole="admin" userName="Admin User" userEmail="admin@tms.com">
@@ -59,9 +109,10 @@ export default function AdminDashboard() {
               <Users className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.totalUsers}</div>
+               {/* <pre>{JSON.stringify(dashboardData, null, 2)}</pre> */}
+              <div className="text-2xl font-bold">{dashboardData.totals.users}</div>
               <p className="text-xs text-muted-foreground">
-                <span className="text-green-600">+12%</span> from last month
+                <span className="text-green-600">{dashboardData.usersChange || ""}</span>
               </p>
             </CardContent>
           </Card>
@@ -72,9 +123,9 @@ export default function AdminDashboard() {
               <FileText className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.totalTenders}</div>
+              <div className="text-2xl font-bold">{dashboardData.totals.tenders}</div>
               <p className="text-xs text-muted-foreground">
-                <span className="text-green-600">+8%</span> from last month
+                <span className="text-green-600">{dashboardData.tendersChange || ""}</span>
               </p>
             </CardContent>
           </Card>
@@ -85,9 +136,9 @@ export default function AdminDashboard() {
               <Gavel className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.activeBids}</div>
+              <div className="text-2xl font-bold">{dashboardData.totals.bids}</div>
               <p className="text-xs text-muted-foreground">
-                <span className="text-blue-600">+23%</span> from last week
+                <span className="text-blue-600">{dashboardData.bidsChange || ""}</span>
               </p>
             </CardContent>
           </Card>
@@ -98,9 +149,9 @@ export default function AdminDashboard() {
               <Trophy className="h-4 w-4 text-muted-foreground" />
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{stats.awardedTenders}</div>
+              <div className="text-2xl font-bold">{dashboardData.totals.awardedTenders}</div>
               <p className="text-xs text-muted-foreground">
-                <span className="text-green-600">+4</span> this month
+                <span className="text-green-600">{dashboardData.awardedChange || ""}</span>
               </p>
             </CardContent>
           </Card>
@@ -114,7 +165,7 @@ export default function AdminDashboard() {
               <CardDescription>Current status distribution of all tenders</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {tendersByStatus.map((item) => (
+              {dashboardData.tendersByStatus?.map((item) => (
                 <div key={item.status} className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className={`w-3 h-3 rounded-full ${item.color}`} />
@@ -122,7 +173,7 @@ export default function AdminDashboard() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-muted-foreground">{item.count}</span>
-                    <Progress value={(item.count / 23) * 100} className="w-20" />
+                    <Progress value={(item.count / totalTenders) * 100} className="w-20" />
                   </div>
                 </div>
               ))}

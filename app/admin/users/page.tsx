@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { DashboardLayout } from "@/components/layout/dashboard-layout"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -22,7 +22,7 @@ import { Plus, Search, Edit, Trash2, Mail, Key } from "lucide-react"
 import { useNotifications } from "@/hooks/use-notifications"
 
 interface User {
-  id: string
+  id: string // UUID
   name: string
   email: string
   role: "vendor" | "tender-creator"
@@ -31,33 +31,9 @@ interface User {
 }
 
 export default function UserManagement() {
-  const [users, setUsers] = useState<User[]>([
-    {
-      id: "1",
-      name: "John Vendor",
-      email: "john.vendor@example.com",
-      role: "vendor",
-      status: "active",
-      createdAt: "2024-01-15",
-    },
-    {
-      id: "2",
-      name: "Sarah Creator",
-      email: "sarah.creator@example.com",
-      role: "tender-creator",
-      status: "active",
-      createdAt: "2024-01-10",
-    },
-    {
-      id: "3",
-      name: "Mike Vendor",
-      email: "mike.vendor@example.com",
-      role: "vendor",
-      status: "inactive",
-      createdAt: "2024-01-08",
-    },
-  ])
-
+  const [users, setUsers] = useState<User[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [isAddUserOpen, setIsAddUserOpen] = useState(false)
   const [newUser, setNewUser] = useState({
@@ -75,6 +51,37 @@ export default function UserManagement() {
     status: "" as "active" | "inactive" | "",
   })
 
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
+        const res = await fetch(`${baseUrl}/api/users`, {
+          headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        })
+        if (!res.ok) throw new Error("Failed to fetch users")
+        const data = await res.json()
+        // Map API response to User[] (id is uuid)
+        const apiUsers = (data.data || []).map((u: any) => ({
+          id: u.id, // UUID from DB
+          name: `${u.first_name} ${u.last_name}`,
+          email: u.email,
+          role: u.role,
+          status: u.is_active ? "active" : "inactive",
+          createdAt: u.created_at ? u.created_at.split("T")[0] : "",
+        }))
+        setUsers(apiUsers)
+      } catch (err: any) {
+        setError(err.message)
+      } finally {
+        setLoading(false)
+      }
+    }
+    fetchUsers()
+  }, [])
+
   const filteredUsers = users.filter(
     (user) =>
       user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -89,27 +96,54 @@ export default function UserManagement() {
 
   const handleAddUser = async () => {
     if (newUser.name && newUser.email && newUser.role) {
-      const user: User = {
-        id: Date.now().toString(),
-        name: newUser.name,
-        email: newUser.email,
-        role: newUser.role,
-        status: "active",
-        createdAt: new Date().toISOString().split("T")[0],
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
+        const [first_name, ...rest] = newUser.name.trim().split(" ")
+        const last_name = rest.join(" ") || ""
+        const password = generateRandomPassword()
+        const res = await fetch(`${baseUrl}/api/auth/register`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            email: newUser.email,
+            password,
+            first_name,
+            last_name,
+            role: newUser.role,
+            company_name: "",
+            phone: "",
+          }),
+        })
+        if (!res.ok) throw new Error("Failed to create user")
+        const data = await res.json()
+        const u = data.data?.user
+        if (u) {
+          const user: User = {
+            id: u.id, // UUID from DB
+            name: `${u.first_name} ${u.last_name}`,
+            email: u.email,
+            role: u.role,
+            status: "active",
+            createdAt: u.created_at ? u.created_at.split("T")[0] : new Date().toISOString().split("T")[0],
+          }
+          setUsers([...users, user])
+          // Send notification about new user registration
+          await sendNotification("user_registered", {
+            userName: user.name,
+            role: user.role,
+          })
+          setNewUser({ name: "", email: "", role: "" })
+          setIsAddUserOpen(false)
+          // TODO: Send email with credentials
+          console.log(`Email sent to ${user.email} with password: ${password}`)
+        }
+      } catch (err: any) {
+        setError(err.message)
       }
-      setUsers([...users, user])
-
-      // Send notification about new user registration
-      await sendNotification("user_registered", {
-        userName: user.name,
-        role: user.role,
-      })
-
-      setNewUser({ name: "", email: "", role: "" })
-      setIsAddUserOpen(false)
-
-      // TODO: Send email with credentials
-      console.log(`Email sent to ${user.email} with password: ${generateRandomPassword()}`)
     }
   }
 
@@ -124,19 +158,47 @@ export default function UserManagement() {
     setIsEditUserOpen(true)
   }
 
-  const handleUpdateUser = () => {
+  const handleUpdateUser = async () => {
     if (editingUser && editUserData.name && editUserData.email && editUserData.role) {
-      const updatedUser: User = {
-        ...editingUser,
-        name: editUserData.name,
-        email: editUserData.email,
-        role: editUserData.role,
-        status: editUserData.status,
+      try {
+        const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:5000"
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null
+        const [first_name, ...rest] = editUserData.name.trim().split(" ")
+        const last_name = rest.join(" ") || ""
+        const res = await fetch(`${baseUrl}/api/users/${editingUser.id}`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            email: editUserData.email,
+            first_name,
+            last_name,
+            role: editUserData.role,
+            status: editUserData.status,
+          }),
+        })
+        if (!res.ok) throw new Error("Failed to update user")
+        const data = await res.json()
+        const u = data.data
+        if (u) {
+          const updatedUser: User = {
+            id: u.id, // UUID from DB
+            name: `${u.first_name} ${u.last_name}`,
+            email: u.email,
+            role: u.role,
+            status: u.is_active ? "active" : "inactive",
+            createdAt: u.created_at ? u.created_at.split("T")[0] : editingUser.createdAt,
+          }
+          setUsers(users.map((user) => (user.id === editingUser.id ? updatedUser : user)))
+          setIsEditUserOpen(false)
+          setEditingUser(null)
+          console.log(`User ${updatedUser.name} updated successfully`)
+        }
+      } catch (err: any) {
+        setError(err.message)
       }
-      setUsers(users.map((user) => (user.id === editingUser.id ? updatedUser : user)))
-      setIsEditUserOpen(false)
-      setEditingUser(null)
-      console.log(`User ${updatedUser.name} updated successfully`)
     }
   }
 
@@ -157,6 +219,26 @@ export default function UserManagement() {
 
   const getStatusBadgeColor = (status: string) => {
     return status === "active" ? "bg-green-100 text-green-800" : "bg-red-100 text-red-800"
+  }
+
+  // Replace the loading and error UI as needed
+  if (loading) {
+    return (
+      <DashboardLayout userRole="admin" userName="Admin User" userEmail="admin@tms.com">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+        </div>
+      </DashboardLayout>
+    )
+  }
+  if (error) {
+    return (
+      <DashboardLayout userRole="admin" userName="Admin User" userEmail="admin@tms.com">
+        <div className="min-h-screen flex items-center justify-center bg-gray-50">
+          <div className="text-red-600 text-lg font-semibold">{error}</div>
+        </div>
+      </DashboardLayout>
+    )
   }
 
   return (

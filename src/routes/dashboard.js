@@ -1,5 +1,5 @@
 const express = require('express');
-const { query } = require('../config/database');
+const { pool } = require('../config/database');
 const { auth: authenticateToken, authorize: authorizeRoles } = require('../middleware/auth');
 const { asyncHandler } = require('../middleware/errorHandler');
 const logger = require('../utils/logger');
@@ -13,13 +13,13 @@ router.get('/admin', authenticateToken, authorizeRoles('admin'), asyncHandler(as
   try {
     // Get total counts
     const [usersResult, tendersResult, bidsResult] = await Promise.all([
-      query('SELECT COUNT(*) as total FROM users'),
-      query('SELECT COUNT(*) as total FROM tenders'),
-      query('SELECT COUNT(*) as total FROM bids')
+      pool.query('SELECT COUNT(*) as total FROM users'),
+      pool.query('SELECT COUNT(*) as total FROM tenders'),
+      pool.query('SELECT COUNT(*) as total FROM bids')
     ]);
 
     // Get user counts by role
-    const usersByRoleResult = await query(`
+    const usersByRoleResult = await pool.query(`
       SELECT role, COUNT(*) as count
       FROM users
       WHERE is_active = true
@@ -27,14 +27,14 @@ router.get('/admin', authenticateToken, authorizeRoles('admin'), asyncHandler(as
     `);
 
     // Get tender counts by status
-    const tendersByStatusResult = await query(`
+    const tendersByStatusResult = await pool.query(`
       SELECT status, COUNT(*) as count
       FROM tenders
       GROUP BY status
     `);
 
     // Get recent activity (last 30 days)
-    const recentActivityResult = await query(`
+    const recentActivityResult = await pool.query(`
       SELECT 
         DATE(created_at) as date,
         COUNT(*) as count
@@ -46,7 +46,7 @@ router.get('/admin', authenticateToken, authorizeRoles('admin'), asyncHandler(as
     `);
 
     // Get top performing tenders (by bid count)
-    const topTendersResult = await query(`
+    const topTendersResult = await pool.query(`
       SELECT 
         t.id,
         t.title,
@@ -60,22 +60,41 @@ router.get('/admin', authenticateToken, authorizeRoles('admin'), asyncHandler(as
       LIMIT 10
     `);
 
+    // Add color mapping for statuses
+    const statusColor = {
+      draft: "bg-gray-500",
+      published: "bg-blue-500",
+      closed: "bg-orange-500",
+      awarded: "bg-green-500"
+    };
+
+    // Calculate awarded tenders count
+    let awardedTendersCount = 0;
+    const tendersByStatus = tendersByStatusResult.rows.map(row => {
+      if (row.status === "awarded") {
+        awardedTendersCount = parseInt(row.count);
+      }
+      return {
+        status: row.status,
+        count: parseInt(row.count),
+        color: statusColor[row.status] || "bg-gray-400"
+      };
+    });
+
     res.json({
       success: true,
       data: {
         totals: {
           users: parseInt(usersResult.rows[0].total),
           tenders: parseInt(tendersResult.rows[0].total),
-          bids: parseInt(bidsResult.rows[0].total)
+          bids: parseInt(bidsResult.rows[0].total),
+          awardedTenders: awardedTendersCount
         },
         usersByRole: usersByRoleResult.rows.map(row => ({
           role: row.role,
           count: parseInt(row.count)
         })),
-        tendersByStatus: tendersByStatusResult.rows.map(row => ({
-          status: row.status,
-          count: parseInt(row.count)
-        })),
+        tendersByStatus,
         recentActivity: recentActivityResult.rows.map(row => ({
           date: row.date,
           count: parseInt(row.count)
@@ -106,7 +125,7 @@ router.get('/tender-creator', authenticateToken, authorizeRoles('tender-creator'
     const userId = req.user.id;
 
     // Get user's tender counts
-    const tenderCountsResult = await query(`
+    const tenderCountsResult = await pool.query(`
       SELECT 
         status,
         COUNT(*) as count
@@ -116,7 +135,7 @@ router.get('/tender-creator', authenticateToken, authorizeRoles('tender-creator'
     `, [userId]);
 
     // Get total bids on user's tenders
-    const totalBidsResult = await query(`
+    const totalBidsResult = await pool.query(`
       SELECT COUNT(b.id) as total
       FROM bids b
       JOIN tenders t ON b.tender_id = t.id
@@ -124,7 +143,7 @@ router.get('/tender-creator', authenticateToken, authorizeRoles('tender-creator'
     `, [userId]);
 
     // Get recent tenders
-    const recentTendersResult = await query(`
+    const recentTendersResult = await pool.query(`
       SELECT 
         t.*,
         COUNT(b.id) as bid_count
@@ -137,7 +156,7 @@ router.get('/tender-creator', authenticateToken, authorizeRoles('tender-creator'
     `, [userId]);
 
     // Get bid activity (last 30 days)
-    const bidActivityResult = await query(`
+    const bidActivityResult = await pool.query(`
       SELECT 
         DATE(b.created_at) as date,
         COUNT(b.id) as count
@@ -180,7 +199,7 @@ router.get('/vendor', authenticateToken, authorizeRoles('vendor'), asyncHandler(
     const userId = req.user.id;
 
     // Get bid counts by status
-    const bidCountsResult = await query(`
+    const bidCountsResult = await pool.query(`
       SELECT 
         status,
         COUNT(*) as count
@@ -190,7 +209,7 @@ router.get('/vendor', authenticateToken, authorizeRoles('vendor'), asyncHandler(
     `, [userId]);
 
     // Get available tenders count
-    const availableTendersResult = await query(`
+    const availableTendersResult = await pool.query(`
       SELECT COUNT(*) as total
       FROM tenders t
       LEFT JOIN bids b ON t.id = b.tender_id AND b.vendor_id = $1
@@ -200,7 +219,7 @@ router.get('/vendor', authenticateToken, authorizeRoles('vendor'), asyncHandler(
     `, [userId]);
 
     // Get recent bids
-    const recentBidsResult = await query(`
+    const recentBidsResult = await pool.query(`
       SELECT 
         b.*,
         t.title as tender_title,
@@ -213,7 +232,7 @@ router.get('/vendor', authenticateToken, authorizeRoles('vendor'), asyncHandler(
     `, [userId]);
 
     // Get win rate
-    const winRateResult = await query(`
+    const winRateResult = await pool.query(`
       SELECT 
         COUNT(CASE WHEN status = 'accepted' THEN 1 END) as won,
         COUNT(CASE WHEN status IN ('accepted', 'rejected') THEN 1 END) as total
@@ -245,5 +264,8 @@ router.get('/vendor', authenticateToken, authorizeRoles('vendor'), asyncHandler(
     });
   }
 }));
+
+// All user/tender/bid ids are UUIDs, not integers, so no changes needed for id handling in this file.
+// If you have any endpoints that expect integer ids, update them to expect UUIDs (VARCHAR or UUID type in SQL).
 
 module.exports = router;

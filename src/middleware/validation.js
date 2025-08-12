@@ -112,8 +112,8 @@ const validateComment = [
 // ID parameter validation
 const validateId = [
   param('id')
-    .isInt({ min: 1 })
-    .withMessage('ID must be a positive integer'),
+    .isUUID()
+    .withMessage('ID must be a UUID'),
   handleValidationErrors
 ];
 
